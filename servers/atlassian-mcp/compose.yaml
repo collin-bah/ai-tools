@@ -1,0 +1,16 @@
+# Start: podman compose up --build
+# Page: http://127.0.0.1:18080
+# MCP: http://127.0.0.1:19000/mcp
+# Host network puts the listeners in the machine namespace, which Windows
+# localhost already forwards. Published ports on this Podman do not.
+services:
+  govcloud:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: .env
+    network_mode: host
+    environment:
+      PAGE_BIND_URL: http://127.0.0.1:18080
+      MCP_BIND_URL: http://127.0.0.1:19000
+      MCP_PUBLIC_URL: http://127.0.0.1:19000/mcp

@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GovCloud.AtlassianMcp/GovCloud.AtlassianMcp.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/GovCloud.AtlassianMcp.Tests/GovCloud.AtlassianMcp.Tests.csproj" />
+  </Folder>
+</Solution>
