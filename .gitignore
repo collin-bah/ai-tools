@@ -1,0 +1,15 @@
+# Everything specific to one person or one client stays on their machine.
+.env
+local/
+.cursor/mcp.json
+*.pem
+*.key
+*.kion.yml
+
+bin/
+obj/
+.vs/
+*.user
+TestResults/
+.scratch/
+.DS_Store
