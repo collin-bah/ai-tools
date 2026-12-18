@@ -2,7 +2,7 @@
 
 `atlassian-mcp` is a local MCP server for Jira and Confluence on Atlassian Government Cloud sites. Atlassian's hosted MCP at `https://mcp.atlassian.com` serves commercial Atlassian Cloud only. This server calls your Government Cloud site directly with your account email and an API token. Tool names match the [Atlassian Rovo MCP tool list](https://developer.atlassian.com/cloud/rovo-mcp/guides/supported-tools/), so prompts written for Rovo work here.
 
-The server is one self-contained file. It needs no .NET install, no container, and no admin rights. Cursor starts it over stdio and stops it when Cursor closes.
+The server is one self-contained file. It needs no .NET install, no container, and no admin rights. Grok Build starts it over stdio and stops it when Grok Build closes.
 
 ## What you need
 
@@ -36,7 +36,7 @@ The server reads one `KEY=VALUE` pair per line. It skips blank lines and lines t
 
 Keep the token only in `.env`. The repository's `.gitignore` excludes that file, and the server never writes the token to stdout or to logs.
 
-## Connect Cursor
+## Connect Grok Build
 
 Add the server to `.cursor/mcp.json`. Use absolute paths for the binary and for the `.env` file.
 
@@ -55,7 +55,7 @@ On Windows, point `command` at `atlassian-mcp.exe` and write the paths with forw
 
 `--stdio` runs the MCP protocol on standard input and output. All log lines go to standard error. `--env-file` is optional. Without it, the server reads only the process environment.
 
-The server starts even when the account is not fully configured, and Cursor still lists every tool. A tool call then returns an error that names each missing variable, for example `ATLASSIAN_ACCOUNT_EMAIL and ATLASSIAN_API_TOKEN are not set.` Fix the `.env` file and restart the server from Cursor's MCP settings.
+The server starts even when the account is not fully configured, and Grok Build still lists every tool. A tool call then returns an error that names each missing variable, for example `ATLASSIAN_ACCOUNT_EMAIL and ATLASSIAN_API_TOKEN are not set.` Fix the `.env` file and restart the server from Grok Build's MCP settings.
 
 `uploadAttachmentToJiraIssue` reads a file path on your machine. Pass an absolute path.
 
@@ -81,7 +81,7 @@ You need Podman 6.1.4 or newer, or Docker with host networking. WSL 2.9 and WSL 
 
 **Start** calls the who-am-I endpoint of the site. The page changes to Running when the site accepts the account. Otherwise the page stays Stopped and shows the HTTP status. **Stop** closes the MCP endpoint. **Restart** while the server runs stops it and checks the account again. **Restart** while the server is stopped does nothing.
 
-The MCP endpoint is http://127.0.0.1:19000/mcp, and it accepts connections only after **Start**. Connect Cursor with this entry:
+The MCP endpoint is http://127.0.0.1:19000/mcp, and it accepts connections only after **Start**. Connect Grok Build with this entry:
 
 ```json
 {

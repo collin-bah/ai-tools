@@ -1,6 +1,6 @@
 # ai-tools
 
-ai-tools turns Cursor into a work assistant for QA testers, project managers, and other teammates who do not write code. You open this folder in Cursor, type `set me up`, and the agent connects itself to your Jira, your Confluence, and, if your role allows it, your AWS test environments.
+ai-tools turns Grok Build into a work assistant for QA testers, project managers, and other teammates who do not write code. You open this folder in Grok Build, type `set me up`, and the agent connects itself to your Jira, your Confluence, and, if your role allows it, your AWS test environments.
 
 ## What you can do after setup
 
@@ -16,7 +16,7 @@ The agent asks before it changes anything in Jira or Confluence. It only looks a
 
 You need the following:
 
-- Cursor, installed and signed in.
+- Grok Build, installed and signed in.
 - An account on your team's Atlassian site, the place where you open Jira in a browser.
 - For test servers only, a Kion login that gives you access to the test AWS accounts. Ask your team lead if you are not sure.
 
@@ -25,12 +25,12 @@ You do not need admin rights on your computer. Setup installs everything inside 
 ## Set up
 
 1. Get this folder onto your computer. Use one of these two ways.
-	- If you have Git, open Cursor, choose **Clone repository**, and paste `https://github.com/collin-bah/ai-tools`.
-	- If you do not have Git, open `https://github.com/collin-bah/ai-tools`, select **Code**, then **Download ZIP**. Unzip it, then in Cursor choose **File** > **Open Folder** and pick the unzipped folder.
-2. Open the chat panel in Cursor and type `set me up`.
+	- If you have Git, open Grok Build, choose **Clone repository**, and paste `https://github.com/collin-bah/ai-tools`.
+	- If you do not have Git, open `https://github.com/collin-bah/ai-tools`, select **Code**, then **Download ZIP**. Unzip it, then in Grok Build choose **File** > **Open Folder** and pick the unzipped folder.
+2. Open the chat panel in Grok Build and type `set me up`.
 3. Answer the agent's questions. Setup takes about ten minutes.
 4. When the agent asks for your API token, paste it into the file that the agent opens for you. Do not paste a token, a password, or a key into the chat.
-5. Restart Cursor when the agent tells you to.
+5. Restart Grok Build when the agent tells you to.
 
 To finish setup later, type `set me up` again. The agent skips the steps that are already done.
 

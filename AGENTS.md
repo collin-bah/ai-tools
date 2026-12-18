@@ -22,7 +22,7 @@ The person in this chat is a QA tester, a project manager, or another teammate w
 | AWS test environments | The AWS CLI with the Kion profiles listed in `local/profile.md`. Follow the `ec2-test-hosts` skill. |
 | Setup and health checks | `scripts/setup.ps1` on Windows, `scripts/setup.sh` on macOS. Run the `doctor` command to see what is installed. |
 
-Programs live in `local/bin`. If a command is not found, put `local/bin` at the front of `PATH` for that command, then tell the user to restart Cursor.
+Programs live in `local/bin`. If a command is not found, put `local/bin` at the front of `PATH` for that command, then tell the user to restart Grok Build.
 
 ## Rules
 

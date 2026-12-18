@@ -326,7 +326,7 @@ $Steps['path'] = @{
         if ($Flag['dry-run']) { return "dry run: would append $Bin to the user PATH" }
         $entries = @(Get-UserPathEntries) + $Bin
         [Environment]::SetEnvironmentVariable('Path', ($entries -join ';'), 'User')
-        "added $(Slash $Bin) to user PATH; restart Cursor to pick it up"
+        "added $(Slash $Bin) to user PATH; restart Grok Build to pick it up"
     }
 }
 

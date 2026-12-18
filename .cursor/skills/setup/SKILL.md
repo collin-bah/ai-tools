@@ -28,7 +28,7 @@ Ask both questions in one AskQuestion call.
 ## 3. Install the tools
 
 1. Run `tools`. Report which tools installed and which failed, in plain words. A failed download is often a company network block. Say so, and continue with the parts that worked.
-2. Run `path`. Tell the user that Cursor needs a restart at the end of setup. Until the restart, put `local/bin` at the front of `PATH` in every command you run.
+2. Run `path`. Tell the user that Grok Build needs a restart at the end of setup. Until the restart, put `local/bin` at the front of `PATH` in every command you run.
 
 ## 4. Connect Jira and Confluence
 
@@ -38,7 +38,7 @@ Ask both questions in one AskQuestion call.
 4. Tell them how to create an API token. On the Atlassian site, select the profile picture, then **Manage account**, then **Security**, then **Create and manage API tokens**. Select **Create API token**, name it `ai-tools`, and copy it. The site shows the token only once.
 5. Open `.env` in the editor with a link to the file. Ask them to paste the token after `ATLASSIAN_API_TOKEN=` and save. Wait until they say it is done. Never ask for the token in chat.
 6. Run `check-atlassian`. If it prints `fail 401` or `fail 403`, the email and the token do not match. Have them create a new token and paste it again.
-7. Run `mcp-config`. Then ask them to open **Cursor Settings**, go to **Tools & MCP**, and turn on the `atlassian` server. Wait for them to confirm.
+7. Run `mcp-config`. Then ask them to open **Grok Build Settings**, go to **Tools & MCP**, and turn on the `atlassian` server. Wait for them to confirm.
 8. Call `getJiraCurrentUser` through the `atlassian` server. Greet them by their display name.
 9. Call `listJiraProjects`. Ask with AskQuestion, multiple selection allowed, which projects they work in. Ask the same for Confluence spaces with `listConfluenceSpaces`.
 
@@ -74,5 +74,5 @@ Write `local/profile.md` with this shape. Do not write tokens, keys, or account 
 ## 7. Finish
 
 1. Run `doctor` again, and report anything that is still not `ok`.
-2. Tell them to restart Cursor now.
+2. Tell them to restart Grok Build now.
 3. Give three example requests that fit their role and their projects. For a tester, include one about test cases and one about a test server. For a project manager, include one about sprint status and one about a Confluence page.

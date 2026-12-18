@@ -329,7 +329,7 @@ install_path() {
     { ends_without_newline "$f" && echo; echo "$PATH_LINE"; } >> "$f"
   done
   if [ -n "$DRY_RUN" ]; then echo "dry run: would append the PATH line to$files"; return 0; fi
-  echo "added $BIN to PATH in$files; restart Cursor to pick it up"
+  echo "added $BIN to PATH in$files; restart Grok Build to pick it up"
 }
 
 check_aws() { if find_tool aws; then result ok "$TOOL_PATH $TOOL_VERSION"; else result missing "aws cli not found"; fi; }
