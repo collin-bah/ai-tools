@@ -13,6 +13,7 @@ Commands
   aws-profile --name <n> --account <12 digits> --role <role> [--allow-prod]
   check-atlassian              call <site>/rest/api/3/myself with the .env credentials
   check-aws --profile <n>      run aws sts get-caller-identity for a profile
+  check-ssm --profile <n> [--instance <id>]  check SSM port forwarding and run-command rights; runs nothing on hosts
   all                          tools, env, mcp-config, path, then doctor
 
 Options
@@ -34,7 +35,7 @@ $Flag = @{}
 for ($i = 1; $i -lt $args.Count; $i++) {
     $a = [string]$args[$i]
     if ($a -eq '--allow-prod' -or $a -eq '--dry-run') { $Flag[$a.Substring(2)] = $true }
-    elseif ($a -in '--url', '--name', '--account', '--role', '--profile', '--home') {
+    elseif ($a -in '--url', '--name', '--account', '--role', '--profile', '--instance', '--home') {
         if ($i + 1 -ge $args.Count) { Write-Output "fail usage $a needs a value"; exit 2 }
         $Opt[$a.Substring(2)] = [string]$args[++$i]
     }
@@ -470,9 +471,92 @@ function Invoke-CheckAws {
     $aws = Find-Tool aws
     if (-not $aws) { return Done 1 'fail aws cli not found; run the tools command first' }
     $r = Invoke-Quiet $aws.Path @('sts', 'get-caller-identity', '--profile', $Opt.profile, '--query', 'Arn', '--output', 'text')
-    $text = ((($r.Out | Where-Object { $_.Trim() }) -join ' ') -replace '\b\d{12}\b', '************').Trim()
+    $text = Get-Masked $r.Out
     if ($r.Code -ne 0) { return Done 1 "fail $text" }
     Done 0 "ok $text"
+}
+
+function Get-Masked([string[]]$Lines) { ((($Lines | Where-Object { $_.Trim() }) -join ' ') -replace '\b\d{12}\b', '************').Trim() }
+
+function Get-AwsReason([string[]]$Lines) {
+    $text = Get-Masked $Lines
+    if (-not $text) { return 'no output from aws' }
+    if ($text -match 'AccessDenied|UnauthorizedOperation|not authorized') { return 'AccessDenied' }
+    if ($text -match 'An error occurred \((\w+)\)') { return $Matches[1] }
+    if ($text.Length -gt 120) { $text.Substring(0, 120) } else { $text }
+}
+
+function Write-Check([string]$Name, $R) {
+    if ($R.State -ne 'ok') { $Script:Code = 1 }
+    "$($R.State) $Name $($R.Detail)".TrimEnd()
+}
+
+# The session-manager-plugin child keeps the session open until it is killed, so cleanup must also kill the process tree.
+function Test-PortForward([string]$Aws, [string]$Id, [string]$Label) {
+    $dir = New-Stage 'check-ssm'
+    $files = (Join-Path $dir 'out.txt'), (Join-Path $dir 'err.txt')
+    $read = { (@($files | ForEach-Object { Get-Content -Raw -ErrorAction SilentlyContinue $_ }) -join "`n") }
+    $proc = $null
+    try {
+        $proc = Start-Process -FilePath $Aws -NoNewWindow -PassThru -RedirectStandardOutput $files[0] -RedirectStandardError $files[1] -ArgumentList @(
+            'ssm', 'start-session', '--profile', $Opt.profile, '--target', $Id,
+            '--document-name', 'AWS-StartPortForwardingSession', '--parameters', 'portNumber=80,localPortNumber=0')
+        $deadline = (Get-Date).AddSeconds(20)
+        while ($true) {
+            if ((& $read) -match 'Waiting for connections|opened for sessionId') { return Result ok $Label }
+            if ($proc.HasExited) { return Result fail (Get-AwsReason ((& $read) -split "`n")) }
+            if ((Get-Date) -gt $deadline) { return Result fail 'no session after 20s' }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    finally {
+        if ((& $read) -cmatch 'SessionId: (\S+)') { Invoke-Quiet $Aws @('ssm', 'terminate-session', '--session-id', $Matches[1], '--profile', $Opt.profile) | Out-Null }
+        if ($proc -and -not $proc.HasExited) { & taskkill.exe /PID $proc.Id /T /F 2>&1 | Out-Null; $proc.WaitForExit(5000) | Out-Null }
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $dir
+    }
+}
+
+# AWS-RunShellScript requires `commands`, so an authorized caller gets InvalidParameters and nothing is queued.
+function Test-ReadCommands([string]$Aws, [string]$Id) {
+    $p = '--profile', $Opt.profile
+    $r = Invoke-Quiet $Aws (@('ssm', 'send-command', '--instance-ids', $Id, '--document-name', 'AWS-RunShellScript', '--parameters', '{}',
+            '--query', 'Command.CommandId', '--output', 'text') + $p)
+    if ($r.Code -eq 0) {
+        $commandId = ($r.Out -join ' ').Trim()
+        Invoke-Quiet $Aws (@('ssm', 'cancel-command', '--command-id', $commandId) + $p) | Out-Null
+        return Result fail "probe unexpectedly accepted; cancelled $commandId"
+    }
+    $why = Get-AwsReason $r.Out
+    if ($why -in 'InvalidParameters', 'ValidationException') { Result ok '' } else { Result fail $why }
+}
+
+function Invoke-CheckSsm {
+    if (-not $Opt.profile) { return Done 2 'fail check-ssm needs --profile <name>' }
+    $aws = Find-Tool aws
+    if (-not $aws) { return Done 1 'fail aws cli not found; run the tools command first' }
+    $env:Path = "$Bin;$env:Path"
+    $p = '--profile', $Opt.profile
+    $r = Invoke-Quiet $aws.Path (@('ssm', 'describe-instance-information', '--query', 'InstanceInformationList[].[InstanceId,PingStatus]', '--output', 'text') + $p)
+    if ($r.Code -ne 0) { return Write-Check 'ssm-visible' (Result fail (Get-AwsReason $r.Out)) }
+    $managed = @($r.Out | Where-Object { $_.Trim() } | ForEach-Object { $id, $ping = $_.Trim() -split '\s+'; [pscustomobject]@{ Id = $id; Ping = $ping } })
+    if (-not $managed.Count) { return Write-Check 'ssm-visible' (Result fail 'no SSM-managed instances in this account') }
+    Write-Check 'ssm-visible' (Result ok "$($managed.Count) instances")
+
+    if ($Opt.instance) {
+        $target = $managed | Where-Object { $_.Id -eq $Opt.instance } | Select-Object -First 1
+        if (-not $target) { return Write-Check 'target' (Result fail "$($Opt.instance) is not SSM-managed in this account") }
+        if ($target.Ping -ne 'Online') { return Write-Check 'target' (Result fail "$($target.Id) is $($target.Ping)") }
+    }
+    else {
+        $target = $managed | Where-Object { $_.Ping -eq 'Online' } | Select-Object -First 1
+        if (-not $target) { return Write-Check 'target' (Result fail 'no SSM-managed instance is Online') }
+    }
+    $n = Invoke-Quiet $aws.Path (@('ec2', 'describe-instances', '--instance-ids', $target.Id, '--query', "Reservations[0].Instances[0].Tags[?Key=='Name'].Value", '--output', 'text') + $p)
+    $name = Get-Masked $n.Out
+    $label = if ($n.Code -eq 0 -and $name -and $name -ne 'None') { $name } else { $target.Id }
+
+    Write-Check 'port-forward' (Test-PortForward $aws.Path $target.Id $label)
+    Write-Check 'read-commands' (Test-ReadCommands $aws.Path $target.Id)
 }
 
 # ---------- dispatch ----------
@@ -484,9 +568,10 @@ switch ($Command) {
     'aws-profile' { Invoke-AwsProfile; exit $Script:Code }
     'check-atlassian' { Invoke-CheckAtlassian; exit $Script:Code }
     'check-aws' { Invoke-CheckAws; exit $Script:Code }
+    'check-ssm' { Invoke-CheckSsm; exit $Script:Code }
     'all' { Invoke-Steps ($ToolSteps + 'env', 'mcp-config', 'path'); Invoke-Doctor; exit [int]($Script:Failures -gt 0) }
     default {
-        (Get-Content $PSCommandPath -TotalCount 20 | Select-Object -Skip 1) -join "`n"
+        (Get-Content $PSCommandPath -TotalCount 21 | Select-Object -Skip 1) -join "`n"
         exit [int]($Command -ne 'help')
     }
 }

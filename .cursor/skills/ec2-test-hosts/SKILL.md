@@ -12,6 +12,10 @@ You only look. Never change a server or an AWS resource. Never use a production 
 1. Read the AWS environments table in `local/profile.md`. If it is missing, offer the `setup` skill and stop.
 2. If more than one profile fits the request, ask which environment with AskQuestion.
 3. Run `aws sts get-caller-identity --profile <profile>`. If Kion opens a browser to sign in, tell the user to finish there, then retry once.
+4. Run the setup script's `check-ssm --profile <profile>` command. It prints one line for each kind of access and changes nothing on any server.
+	- If `port-forward` fails, skip section 4 of this skill.
+	- If `read-commands` fails, skip section 3 of this skill.
+	- If both fail, tell the user that their AWS role cannot use Systems Manager (SSM) on these servers yet. The owner of their Kion project grants that access. Then stop.
 
 Put `local/bin` at the front of `PATH` in every command if `aws` or `session-manager-plugin` is not found.
 

@@ -14,6 +14,7 @@
 #   aws-profile --name <n> --account <12 digits> --role <role> [--allow-prod]
 #   check-atlassian              call <site>/rest/api/3/myself with the .env credentials
 #   check-aws --profile <n>      run aws sts get-caller-identity for a profile
+#   check-ssm --profile <n> [--instance <id>]  check SSM port forwarding and run-command rights; runs nothing on hosts
 #   all                          tools, env, mcp-config, path, then doctor
 #
 # Options
@@ -39,12 +40,12 @@ OS=$(uname -s)
 
 CMD=${1:-help}
 [ $# -gt 0 ] && shift
-OPT_URL='' OPT_NAME='' OPT_ACCOUNT='' OPT_ROLE='' OPT_PROFILE='' OPT_HOME='' ALLOW_PROD='' DRY_RUN=''
+OPT_URL='' OPT_NAME='' OPT_ACCOUNT='' OPT_ROLE='' OPT_PROFILE='' OPT_INSTANCE='' OPT_HOME='' ALLOW_PROD='' DRY_RUN=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --allow-prod) ALLOW_PROD=1 ;;
     --dry-run) DRY_RUN=1 ;;
-    --url|--name|--account|--role|--profile|--home)
+    --url|--name|--account|--role|--profile|--instance|--home)
       [ $# -ge 2 ] || { echo "fail usage $1 needs a value"; exit 2; }
       case "$1" in
         --url) OPT_URL=$2 ;;
@@ -52,6 +53,7 @@ while [ $# -gt 0 ]; do
         --account) OPT_ACCOUNT=$2 ;;
         --role) OPT_ROLE=$2 ;;
         --profile) OPT_PROFILE=$2 ;;
+        --instance) OPT_INSTANCE=$2 ;;
         --home) OPT_HOME=$2 ;;
       esac
       shift ;;
@@ -481,10 +483,113 @@ cmd_check_aws() {
   [ -n "$OPT_PROFILE" ] || { echo "fail check-aws needs --profile <name>"; return 2; }
   find_tool aws || { echo "fail aws cli not found; run the tools command first"; return 1; }
   out=$("$TOOL_PATH" sts get-caller-identity --profile "$OPT_PROFILE" --query Arn --output text 2>&1) || rc=$?
-  out=$(printf '%s' "$out" | tr '\r\n' '  ' | sed -e 's/[0-9]\{12\}/************/g' -e 's/  */ /g' -e 's/^ //' -e 's/ $//')
+  out=$(printf '%s' "$out" | mask)
   if [ "$rc" -eq 0 ]; then echo "ok $out"; return 0; fi
   echo "fail $out"
   return 1
+}
+
+mask() { tr '\r\n' '  ' | sed -e 's/[0-9]\{12\}/************/g' -e 's/  */ /g' -e 's/^ //' -e 's/ $//'; }
+
+aws_reason() {
+  local text=''
+  text=$(printf '%s' "$1" | mask)
+  case "$text" in
+    '') echo "no output from aws" ;;
+    *AccessDenied*|*UnauthorizedOperation*|*"not authorized"*) echo AccessDenied ;;
+    *"An error occurred ("*")"*) text=${text#*"An error occurred ("}; echo "${text%%)*}" ;;
+    *) printf '%s\n' "$text" | cut -c 1-120 ;;
+  esac
+}
+
+SSM_FAILED=0
+report() { [ "$1" = ok ] || SSM_FAILED=1; echo "$*"; }
+
+# The session runs in its own process group (set -m) so one kill reaches session-manager-plugin too.
+# Git Bash runs native aws.exe -> session-manager-plugin.exe, which only taskkill /T reaches.
+kill_session() {
+  [ -r "/proc/$1/winpid" ] && taskkill //PID "$(cat "/proc/$1/winpid")" //T //F >/dev/null 2>&1
+  kill -TERM -- "-$1" 2>/dev/null
+  wait "$1" 2>/dev/null
+  return 0
+}
+
+# Runs from the EXIT trap too, so Ctrl-C or an error mid-check still ends the session.
+PF_DIR='' PF_PID=''
+port_forward_cleanup() {
+  local id=''
+  [ -n "$PF_DIR" ] || return 0
+  id=$(sed -n 's/.*SessionId: \([^[:space:]]*\).*/\1/p' "$PF_DIR/out" "$PF_DIR/err" 2>/dev/null | head -n 1)
+  [ -z "$id" ] || "$TOOL_PATH" ssm terminate-session --session-id "$id" --profile "$OPT_PROFILE" >/dev/null 2>&1
+  [ -z "$PF_PID" ] || kill_session "$PF_PID"
+  rm -rf "$PF_DIR"
+  PF_DIR='' PF_PID=''
+}
+
+port_forward() {
+  local deadline=$((SECONDS + 20))
+  PF_DIR=$(new_stage check-ssm)
+  set -m
+  "$TOOL_PATH" ssm start-session --profile "$OPT_PROFILE" --target "$1" --document-name AWS-StartPortForwardingSession \
+    --parameters portNumber=80,localPortNumber=0 >"$PF_DIR/out" 2>"$PF_DIR/err" </dev/null &
+  PF_PID=$!
+  set +m
+  while :; do
+    if grep -qE 'Waiting for connections|opened for sessionId' "$PF_DIR/out" "$PF_DIR/err" 2>/dev/null; then report ok port-forward "$2"; break; fi
+    if ! kill -0 "$PF_PID" 2>/dev/null; then report fail port-forward "$(aws_reason "$(cat "$PF_DIR/out" "$PF_DIR/err")")"; break; fi
+    if [ "$SECONDS" -ge "$deadline" ]; then report fail port-forward "no session after 20s"; break; fi
+    sleep 0.25
+  done
+  port_forward_cleanup
+}
+
+# AWS-RunShellScript requires `commands`, so an authorized caller gets InvalidParameters and nothing is queued.
+read_commands() {
+  local out='' why=''
+  if out=$("$TOOL_PATH" ssm send-command --instance-ids "$1" --document-name AWS-RunShellScript --parameters '{}' \
+      --query Command.CommandId --output text --profile "$OPT_PROFILE" 2>&1); then
+    out=$(printf '%s' "$out" | tr -d '\r\n ')
+    "$TOOL_PATH" ssm cancel-command --command-id "$out" --profile "$OPT_PROFILE" >/dev/null 2>&1
+    report fail read-commands "probe unexpectedly accepted; cancelled $out"
+    return
+  fi
+  why=$(aws_reason "$out")
+  case "$why" in
+    InvalidParameters|ValidationException) report ok read-commands ;;
+    *) report fail read-commands "$why" ;;
+  esac
+}
+
+cmd_check_ssm() {
+  local list='' id='' ping='' name='' label=''
+  [ -n "$OPT_PROFILE" ] || { echo "fail check-ssm needs --profile <name>"; return 2; }
+  find_tool aws || { echo "fail aws cli not found; run the tools command first"; return 1; }
+  PATH="$BIN:$PATH"
+  export PATH
+  list=$("$TOOL_PATH" ssm describe-instance-information --query 'InstanceInformationList[].[InstanceId,PingStatus]' --output text \
+    --profile "$OPT_PROFILE" 2>&1) || { echo "fail ssm-visible $(aws_reason "$list")"; return 1; }
+  list=$(printf '%s\n' "$list" | tr -d '\r' | awk 'NF')
+  [ -n "$list" ] || { echo "fail ssm-visible no SSM-managed instances in this account"; return 1; }
+  echo "ok ssm-visible $(printf '%s\n' "$list" | wc -l | tr -d ' ') instances"
+
+  if [ -n "$OPT_INSTANCE" ]; then
+    id=$OPT_INSTANCE
+    ping=$(printf '%s\n' "$list" | awk -v id="$id" '$1 == id { print $2; exit }')
+    [ -n "$ping" ] || { echo "fail target $id is not SSM-managed in this account"; return 1; }
+    [ "$ping" = Online ] || { echo "fail target $id is $ping"; return 1; }
+  else
+    id=$(printf '%s\n' "$list" | awk '$2 == "Online" { print $1; exit }')
+    [ -n "$id" ] || { echo "fail target no SSM-managed instance is Online"; return 1; }
+  fi
+  name=$("$TOOL_PATH" ec2 describe-instances --instance-ids "$id" --query "Reservations[0].Instances[0].Tags[?Key=='Name'].Value" \
+    --output text --profile "$OPT_PROFILE" 2>/dev/null | mask)
+  case "$name" in ''|None) label=$id ;; *) label=$name ;; esac
+
+  trap port_forward_cleanup EXIT
+  trap 'exit 130' INT TERM
+  port_forward "$id" "$label"
+  read_commands "$id"
+  return "$SSM_FAILED"
 }
 
 # ---------- dispatch ----------
@@ -496,6 +601,7 @@ case "$CMD" in
   aws-profile) cmd_aws_profile; exit $? ;;
   check-atlassian) cmd_check_atlassian; exit $? ;;
   check-aws) cmd_check_aws; exit $? ;;
+  check-ssm) cmd_check_ssm; exit $? ;;
   all) run_steps $TOOL_STEPS env mcp-config path; doctor ;;
   help|-h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0 ;;
   *) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 2 ;;

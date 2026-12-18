@@ -51,6 +51,7 @@ Skip this step if they did not ask for AWS.
 3. Ask how they sign in to Kion. If they use an app API key, tell them how to create one. In Kion, select the profile icon, then **App API Keys**, then **Add**. Open `~/.kion.yml` and ask them to paste the key after `api_key:` and save. If they sign in with single sign-on and have no API key option, tell them to ask a developer on the team for the SAML settings for `~/.kion.yml`, then stop this step.
 4. Ask which environments they test in, for example dev and test. For each environment, ask them to look in Kion for the account number and the cloud access role name. Then run `aws-profile --name <environment> --account <account number> --role <role name>`. The script refuses production. Do not pass `--allow-prod`.
 5. Run `check-aws --profile <name>` for each environment. If Kion opens a browser to sign in, tell them to finish there.
+6. Run `check-ssm --profile <name>` for each environment. Tell them in one sentence per environment what they can do. `port-forward` means they can open a test app through a tunnel. `read-commands` means you can check server health and logs for them. If a line fails, say that the owner of their Kion project grants that access.
 
 ## 6. Write the profile
 

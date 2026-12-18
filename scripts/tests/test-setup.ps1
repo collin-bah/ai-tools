@@ -112,6 +112,68 @@ if (Test-Path (Join-Path $repo 'local\bin\kion.exe')) {
 $r = Run 'check-atlassian'
 Expect 'check-atlassian reports a reason without secrets' ($r.Code -eq 1 -and $r.Out -match '^fail ' -and -not $r.Out.Contains($token)) $r.Out
 
+# A fake aws in local/bin, which Find-Tool prefers. $env:FAKE_AWS picks the failures, e.g. 'start=denied send=accepted'.
+@'
+Add-Content -Path $env:FAKE_AWS_LOG -Value ($args -join ' ')
+$a = $args -join ' '
+function Has([string]$Key) { " $env:FAKE_AWS " -like "* $Key *" }
+function Fail([string]$Code, [string]$Op) {
+    [Console]::Error.WriteLine("aws: [ERROR]: An error occurred ($Code) when calling the $Op operation: User: arn:aws:sts::111122223333:assumed-role/Tester/me is not authorized")
+    exit 254
+}
+if ($a -like '--version*') { 'aws-cli/2.0.0 fake'; exit 0 }
+if ($a -like '*describe-instance-information*') { if (Has 'describe=denied') { Fail AccessDeniedException DescribeInstanceInformation }; "i-0aaa`tConnectionLost"; "i-0bbb`tOnline"; exit 0 }
+if ($a -like '*describe-instances*') { if (Has 'ec2=denied') { Fail UnauthorizedOperation DescribeInstances }; 'web-test-1'; exit 0 }
+if ($a -like '*start-session*') {
+    if (Has 'start=denied') { Fail AccessDeniedException StartSession }
+    [Console]::Out.WriteLine("`nStarting session with SessionId: fake-session-1`nPort 55555 opened for sessionId fake-session-1.`nWaiting for connections...")
+    [Console]::Out.Flush()
+    Set-Content -Path $env:FAKE_AWS_PID -Value $PID
+    Start-Sleep 120
+    exit 0
+}
+if ($a -like '*send-command*') {
+    if (Has 'send=denied') { Fail AccessDeniedException SendCommand }
+    if (Has 'send=accepted') { 'cmd-123'; exit 0 }
+    [Console]::Error.WriteLine('aws: [ERROR]: An error occurred (InvalidParameters) when calling the SendCommand operation: Parameters provided in document are invalid or not supported.')
+    exit 254
+}
+if ($a -like '*terminate-session*' -or $a -like '*cancel-command*') { exit 0 }
+exit 1
+'@ | Set-Content -Path (Join-Path $repo 'local\bin\fake-aws.ps1')
+Set-Content -Path (Join-Path $repo 'local\bin\aws.cmd') -Value '@powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0fake-aws.ps1" %*' -Encoding ASCII
+$awsLog = Join-Path $root 'aws-calls.log'
+$env:FAKE_AWS_LOG = $awsLog
+$env:FAKE_AWS_PID = Join-Path $root 'aws-session.pid'
+function RunSsm([string]$Fake, [string[]]$Extra = @()) {
+    $env:FAKE_AWS = $Fake
+    Set-Content -Path $awsLog -Value $null
+    Remove-Item -Force -ErrorAction SilentlyContinue $env:FAKE_AWS_PID
+    Run (@('check-ssm', '--profile', 'tester') + $Extra)
+}
+function Calls([string]$Pattern) { @(Get-Content $awsLog | Where-Object { $_ -match $Pattern }) }
+
+$r = RunSsm 'describe=denied'
+Expect 'check-ssm reports AccessDenied on describe and stops' ($r.Code -eq 1 -and $r.Out -ceq 'fail ssm-visible AccessDenied' -and -not (Calls 'start-session').Count) $r.Out
+
+$r = RunSsm '' @('--instance', 'i-0aaa')
+Expect 'check-ssm refuses an --instance that is not Online' ($r.Code -eq 1 -and $r.Out -ceq "ok ssm-visible 2 instances`nfail target i-0aaa is ConnectionLost" -and -not (Calls 'start-session').Count) $r.Out
+
+$r = RunSsm 'start=denied send=denied'
+Expect 'check-ssm reports AccessDenied on start-session and send-command, no account ids' ($r.Code -eq 1 -and $r.Out -ceq "ok ssm-visible 2 instances`nfail port-forward AccessDenied`nfail read-commands AccessDenied") $r.Out
+
+$r = RunSsm ''
+$sessionPid = [int](Get-Content $env:FAKE_AWS_PID)
+$alive = Get-Process -Id $sessionPid -ErrorAction SilentlyContinue
+Expect 'check-ssm success names the first Online instance by its Name tag' ($r.Code -eq 0 -and $r.Out -ceq "ok ssm-visible 2 instances`nok port-forward web-test-1`nok read-commands") $r.Out
+Expect 'check-ssm terminates the session and kills the session process' ((Calls 'terminate-session .*--session-id fake-session-1').Count -eq 1 -and -not $alive -and (Calls 'start-session .*--target i-0bbb').Count -eq 1) (Get-Content -Raw $awsLog)
+Expect 'check-ssm probes send-command with no commands parameter' ((Calls 'send-command .*--document-name AWS-RunShellScript --parameters \{\}').Count -eq 1) (Get-Content -Raw $awsLog)
+if ($alive) { Stop-Process -Id $sessionPid -Force }
+
+$r = RunSsm 'ec2=denied send=accepted'
+Expect 'check-ssm cancels a send-command the API unexpectedly accepted' ($r.Code -eq 1 -and $r.Out -ceq "ok ssm-visible 2 instances`nok port-forward i-0bbb`nfail read-commands probe unexpectedly accepted; cancelled cmd-123" -and (Calls 'cancel-command --command-id cmd-123').Count -eq 1) $r.Out
+Get-Process -Id ([int](Get-Content $env:FAKE_AWS_PID)) -ErrorAction SilentlyContinue | Stop-Process -Force
+
 Remove-Item -Recurse -Force $root
 Write-Output "$(if ($Script:Failed) { 'FAILED' } else { 'ALL PASSED' }) ($Shell)"
 exit [int]($Script:Failed -gt 0)
